@@ -1,5 +1,7 @@
 const GEMINI_ENDPOINT =
   'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent';
+const MODEL_RESTING_MESSAGE =
+  'Model has been working, resting now. Try again in 4min time.';
 
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
@@ -9,9 +11,8 @@ export default async function handler(req, res) {
 
   const apiKey = (process.env.GEMINI_API_KEY || '').trim();
   if (!apiKey) {
-    return res.status(500).json({
-      error: 'Missing GEMINI_API_KEY environment variable on the server.',
-    });
+    console.error('Missing GEMINI_API_KEY environment variable on the server.');
+    return res.status(503).json({ error: MODEL_RESTING_MESSAGE });
   }
 
   let body = req.body;
@@ -89,26 +90,29 @@ export default async function handler(req, res) {
 
     if (!response.ok) {
       const errBody = await response.json().catch(() => ({}));
-      const message = errBody?.error?.message || `AI request failed (${response.status}).`;
-      return res.status(response.status).json({ error: message });
+      console.error('Gemini API error:', response.status, errBody?.error?.message || errBody);
+      return res.status(503).json({ error: MODEL_RESTING_MESSAGE });
     }
 
     const data = await response.json();
     const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
     if (!rawText) {
-      return res.status(502).json({ error: 'AI returned an empty response. Please try again.' });
+      console.error('Gemini API returned empty content');
+      return res.status(503).json({ error: MODEL_RESTING_MESSAGE });
     }
 
     let parsed;
     try {
       parsed = JSON.parse(rawText);
     } catch {
-      return res.status(502).json({ error: 'AI response was not valid JSON. Please try again.' });
+      console.error('Gemini API returned invalid JSON');
+      return res.status(503).json({ error: MODEL_RESTING_MESSAGE });
     }
 
     const rawQuestions = Array.isArray(parsed?.questions) ? parsed.questions : [];
     if (rawQuestions.length === 0) {
-      return res.status(502).json({ error: 'AI could not generate questions from this PDF.' });
+      console.error('Gemini API returned 0 questions');
+      return res.status(503).json({ error: MODEL_RESTING_MESSAGE });
     }
 
     const questions = rawQuestions.slice(0, numQuestions).map((item, idx) => {
@@ -132,6 +136,7 @@ export default async function handler(req, res) {
 
     return res.status(200).json({ questions });
   } catch (err) {
-    return res.status(500).json({ error: err?.message || 'Unexpected server error.' });
+    console.error('Server error in /api/ai_process:', err);
+    return res.status(503).json({ error: MODEL_RESTING_MESSAGE });
   }
 }

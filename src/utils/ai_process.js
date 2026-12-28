@@ -1,6 +1,8 @@
 // Client helper that encodes the PDF and calls the Vercel serverless function (/api/ai_process)
 
 const MAX_PDF_BYTES = 3 * 1024 * 1024; // ~3 MB raw (~4 MB base64, within Vercel 4.5 MB body limit)
+const MODEL_RESTING_MESSAGE =
+  'Model has been working, resting now. Try again in 4min time.';
 
 function fileToBase64(file) {
   return new Promise((resolve, reject) => {
@@ -43,23 +45,24 @@ export async function AIprocessing({ file, numQuestions, onStatus }) {
 
   onStatus?.(`Generating ${numQuestions} questions with AI...`);
 
-  const response = await fetch('/api/ai_process', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      base64Pdf,
-      numQuestions,
-    }),
-  });
+  let response;
+  try {
+    response = await fetch('/api/ai_process', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        base64Pdf,
+        numQuestions,
+      }),
+    });
+  } catch {
+    throw new Error(MODEL_RESTING_MESSAGE);
+  }
 
   const data = await response.json().catch(() => ({}));
 
-  if (!response.ok) {
-    throw new Error(data?.error || `Server error (${response.status}).`);
-  }
-
-  if (!Array.isArray(data?.questions) || data.questions.length === 0) {
-    throw new Error('AI could not generate questions from this PDF.');
+  if (!response.ok || !Array.isArray(data?.questions) || data.questions.length === 0) {
+    throw new Error(MODEL_RESTING_MESSAGE);
   }
 
   return data.questions;
